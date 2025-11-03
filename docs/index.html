@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vérification</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #000;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .container {
+            background: #0a0a0a;
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 400px;
+            width: 100%;
+            box-shadow: 0 0 30px rgba(255,255,255,0.05);
+            text-align: center;
+            color: #fff;
+        }
+        h1 { 
+            color: #fff; 
+            margin-bottom: 20px; 
+            font-size: 24px;
+        }
+        .status { 
+            padding: 20px; 
+            font-size: 16px; 
+            line-height: 1.6; 
+            color: #aaa;
+        }
+        .loading { color: #999; }
+        .success { color: #10b981; font-weight: bold; }
+        .error { color: #ef4444; font-weight: bold; }
+        .warning { color: #f59e0b; font-weight: bold; }
+        .spinner {
+            border: 3px solid rgba(255,255,255,0.1);
+            border-top: 3px solid #fff;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .info { 
+            background: #111; 
+            border-left: 4px solid #333; 
+            padding: 15px; 
+            margin-top: 20px; 
+            text-align: left;
+            border-radius: 5px;
+            font-size: 14px;
+            color: #ccc;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔍 Vérification Sécurité</h1>
+        <div class="spinner"></div>
+        <div id="status" class="status loading">Collecte des données de sécurité...<br><small>Empreinte + IP</small></div>
+        <div class="info" style="display:none;" id="info">
+            <strong>⚠️ Système de sécurité</strong><br>
+            • Empreinte appareil unique<br>
+            • Détection IP<br>
+            • Validation admin requise
+        </div>
+    </div>
+    
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+        
+        const urlParams = new URLSearchParams(window.location.search);
+        const serverUrl = urlParams.get('server') || 'http://localhost:8080';
+        
+        async function collectFingerprint() {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.textBaseline = "top";
+            ctx.font = "14px 'Arial'";
+            ctx.fillText("fingerprint", 2, 2);
+            const canvasData = canvas.toDataURL();
+            
+            const data = {
+                user_agent: navigator.userAgent,
+                screen: `${screen.width}x${screen.height}x${screen.colorDepth}`,
+                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                language: navigator.language,
+                platform: navigator.platform,
+                canvas: canvasData.substring(0, 100),
+                hardware_concurrency: navigator.hardwareConcurrency || 0,
+                device_memory: navigator.deviceMemory || 0,
+                timestamp: Date.now()
+            };
+            
+            const str = JSON.stringify(data);
+            const buffer = new TextEncoder().encode(str);
+            const hash = await crypto.subtle.digest('SHA-256', buffer);
+            return Array.from(new Uint8Array(hash))
+                .map(b => b.toString(16).padStart(2, '0'))
+                .join('');
+        }
+        
+        async function verify() {
+            try {
+                const user = tg.initDataUnsafe.user;
+                if (!user) {
+                    throw new Error("Données Telegram non disponibles");
+                }
+                
+                document.getElementById('info').style.display = 'block';
+                
+                const fingerprint = await collectFingerprint();
+                
+                const response = await fetch(`${serverUrl}/api/verify`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        telegram_id: user.id,
+                        fingerprint: fingerprint
+                    })
+                });
+                
+                const result = await response.json();
+                const statusDiv = document.getElementById('status');
+                document.querySelector('.spinner').style.display = 'none';
+                
+                if (result.success) {
+                    if (result.pending_approval) {
+                        statusDiv.className = 'status warning';
+                        statusDiv.innerHTML = '⏳ ' + result.message;
+                    } else {
+                        statusDiv.className = 'status success';
+                        statusDiv.innerHTML = '✅ ' + result.message;
+                    }
+                } else {
+                    statusDiv.className = 'status error';
+                    statusDiv.innerHTML = '❌ ' + result.message;
+                }
+            } catch (err) {
+                document.querySelector('.spinner').style.display = 'none';
+                document.getElementById('status').className = 'status error';
+                document.getElementById('status').innerHTML = '❌ Erreur: ' + err.message;
+            }
+        }
+        
+        setTimeout(() => verify(), 1500);
+    </script>
+</body>
+</html>
